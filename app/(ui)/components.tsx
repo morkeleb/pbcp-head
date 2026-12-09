@@ -9,6 +9,7 @@ import type { MeCard } from './local/model.generated';
 import { apply as applyCommand, type OutboxRow } from './local/store';
 import { api, OfflineError, useOnline, when } from './client';
 import { cn } from '@/lib/utils';
+import { themedSrc } from '@/lib/pwa/media';
 
 // --- types: the /api/me card shape ----------------------------------------------------
 
@@ -137,12 +138,8 @@ export function useDark(): boolean {
   );
 }
 
-/** A drawn diagram's address for the page's theme: `?theme=dark` on a dark page (app/api/me/svg). Other images as they are. */
-export function themedSrc(src: string, dark: boolean): string {
-  if (!src.startsWith('/api/me/svg/')) return src;
-  const bare = src.replace(/[?&]theme=dark\b/, '');
-  return dark ? `${bare}${bare.includes('?') ? '&' : '?'}theme=dark` : bare;
-}
+/** A drawn diagram's address for the page's theme (shared with the offline prefetch, lib/pwa/media.ts). */
+export { themedSrc };
 
 // --- rendered bodies and the full-screen viewer ----------------------------------------
 

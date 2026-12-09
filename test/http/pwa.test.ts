@@ -235,9 +235,9 @@ describe('offline', () => {
     // The worker's revalidation fails too, so the cached copy stays marked.
     await wait(1500);
     expect(await page.$('.as-of')).not.toBeNull();
-    // A card opened online is there too; one never opened says so instead of failing.
+    // A card the device has no copy of: the card page (kept by the worker for any card), which says so instead of failing.
     await page.goto(`${headUrl()}/card/${encodeURIComponent('goalpath:never:opened')}`, { waitUntil: 'domcontentloaded' }).catch(() => undefined);
-    expect(await page.evaluate(() => document.body.innerText)).toContain('This page has not been opened on this device yet');
+    await page.waitForFunction(() => document.body.innerText.includes('this device has no copy of this card yet'), { timeout: 15_000 });
     expect(errors).toEqual([]);
     await setOffline(false, worker);
   });
