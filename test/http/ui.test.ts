@@ -661,6 +661,85 @@ describe('the brief: one day at a time', () => {
   });
 });
 
+describe('an option that asks (RFC 0.9 §4.4 `ask`, §4.5 "An option that asks")', () => {
+  const reply = 'hermes:mail:reply-bo';
+  let hermes: string;
+  beforeEach(async () => {
+    hermes = `Bearer ${await mintProducerToken(testDb(), { headId: OWNER, root: 'hermes' })}`;
+    await call('PUT', cardPath(reply), { auth: hermes, body: card(reply, {
+      title: 'Reply to Bo about the deadline',
+      body: 'Bo asks for two more days.\n\n## Proposed reply\n\nYes, Friday is fine.',
+      actions: [{ id: 'send', label: 'Send', default: true }, { id: 'redraft', label: 'Redraft', ask: 'What should change?' }, 'edit'],
+    }) });
+    await until(async () => (await row(reply)).renderedHtml !== null);
+  });
+  const article = async () => (await decisionCard('Reply to Bo about the deadline'))!;
+  const undo = async () => (await page.waitForSelector('xpath/.//div[contains(@class,"toast")]//button[.="Undo"]'))!.click();
+
+  it('puts the question in front of the person with the field focused, and sends the text as the comment once the window closes', async () => {
+    await page.goto(`${headUrl()}/brief`, { waitUntil: 'networkidle0' });
+    const a = await article();
+    // §4.5: the options stay the controls, in order, the default primary; picking one that asks records nothing yet.
+    expect(await a.$$eval('.decide-row button', (bs) => bs.map((b) => [b.textContent, b.getAttribute('data-variant')]))).toEqual([['Send', 'default'], ['Redraft', 'outline'], ['Edit…', 'outline'], ['Dismiss', 'ghost']]);
+    await (await a.$('[data-action="redraft"]'))!.click();
+    await a.waitForSelector('[data-ask="redraft"]');
+    expect(await a.$eval('[data-ask="redraft"] label', (l) => l.textContent)).toBe('What should change?');
+    expect(await page.evaluate(() => document.activeElement?.closest('[data-ask]') !== null && document.activeElement?.tagName === 'TEXTAREA')).toBe(true);
+    expect(await a.$eval('[data-ask="redraft"]', (d) => [...d.querySelectorAll('button')].map((b) => b.textContent))).toEqual(['Redraft', 'Redraft without a note', 'Back']);
+    expect(await a.$eval('.comment', (c) => getComputedStyle(c).display)).toBe('none'); // not behind the disclosure: the field is the question's
+    expect(await page.$('.toast')).toBeNull(); // nothing waits yet: the window starts at the send
+    await page.keyboard.type('Shorter, and offer Thursday.');
+    await (await a.$('[data-ask-send]'))!.click();
+    expect(await a.$eval('[data-pending]', (e) => e.textContent)).toBe('Redraft · not sent yet');
+    await new Promise((r) => setTimeout(r, 2000));
+    expect((await row(reply)).state).toBe('open');
+    await until(async () => (await row(reply)).decision === 'redraft', 8000);
+    expect(await row(reply)).toMatchObject({ decision: 'redraft', comment: 'Shorter, and offer Thursday.' });
+    expect(errors).toEqual([]);
+  });
+
+  it('sends the option without a comment from "without a note": the text stays optional', async () => {
+    await page.goto(`${headUrl()}/brief`, { waitUntil: 'networkidle0' });
+    const a = await article();
+    await (await a.$('[data-action="redraft"]'))!.click();
+    await page.keyboard.type('never sent');
+    await (await a.$('[data-ask-bare]'))!.click();
+    await until(async () => (await row(reply)).decision === 'redraft', 8000);
+    expect((await row(reply)).comment ?? null).toBeNull();
+  });
+
+  it('returns to the question with the text kept when the person presses Undo, and sends nothing', async () => {
+    await page.goto(`${headUrl()}/brief`, { waitUntil: 'networkidle0' });
+    const a = await article();
+    await (await a.$('[data-action="redraft"]'))!.click();
+    await page.keyboard.type('Warmer.');
+    await (await a.$('[data-ask-send]'))!.click();
+    await undo();
+    await a.waitForSelector('[data-ask="redraft"] textarea');
+    expect(await a.$eval('[data-ask="redraft"] textarea', (t) => (t as HTMLTextAreaElement).value)).toBe('Warmer.');
+    await new Promise((r) => setTimeout(r, 4500));
+    expect((await row(reply)).state).toBe('open');
+    // Back to the options: the controls as they were.
+    await (await a.$('[data-ask-back]'))!.click();
+    expect(await a.$$eval('.decide-row button', (bs) => bs.map((b) => b.textContent))).toEqual(['Send', 'Redraft', 'Edit…', 'Dismiss']);
+  });
+
+  it('asks on the card page too, and for a task’s listed action', async () => {
+    const todo = `Bearer ${await mintProducerToken(testDb(), { headId: OWNER, root: 'todo' })}`;
+    await call('PUT', cardPath('todo:task:dentist'), { auth: todo, body: card('todo:task:dentist', { kind: 'task', title: 'Call the dentist', actions: [{ id: 'reschedule', label: 'Reschedule', ask: 'To when?' }] }) });
+    await page.goto(`${headUrl()}/card/${encodeURIComponent(reply)}`, { waitUntil: 'networkidle0' });
+    await (await page.waitForSelector('[data-action="redraft"]'))!.click();
+    await page.waitForSelector('[data-ask="redraft"]');
+    await page.goto(`${headUrl()}/card/${encodeURIComponent('todo:task:dentist')}`, { waitUntil: 'networkidle0' });
+    await (await page.waitForSelector('[data-action="reschedule"]'))!.click();
+    expect(await page.$eval('[data-ask="reschedule"] label', (l) => l.textContent)).toBe('To when?');
+    await page.keyboard.type('Next Tuesday');
+    await (await page.$('[data-ask-send]'))!.click();
+    await until(async () => (await row('todo:task:dentist')).decision === 'reschedule', 8000);
+    expect((await row('todo:task:dentist')).comment).toBe('Next Tuesday');
+  });
+});
+
 describe('a tap waits behind the undo (a decided card is locked, RFC 0.9 §6)', () => {
   const ship = 'goalpath:item:1:ship';
   const toastUndo = async () => (await page.waitForSelector('xpath/.//div[contains(@class,"toast")]//button[.="Undo"]'))!.click();

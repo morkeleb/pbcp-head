@@ -229,6 +229,16 @@ describe('every tool, over /api/mcp', () => {
     expect(parse(await client.callTool({ name: 'list_cards', arguments: { from: '2026-10-06', to: '2026-10-07', kind: 'task' } })).cards.map((c: { id: string }) => c.id).sort()).toEqual(['todo:task:bins', 'todo:task:pass']);
     expect(parse(await client.callTool({ name: 'decide', arguments: { id: 'todo:task:bins', decision: 'done' } }))).toMatchObject({ id: 'todo:task:bins', state: 'decided', decision: 'done' });
   });
+  it('shows an option’s question (RFC 0.9 §4.4 `ask`) and records the owner’s answer as the comment; a private card’s question stays off', async () => {
+    await call('PUT', cardPath('hermes:mail:reply-1'), { auth: hermes, body: card('hermes:mail:reply-1', { title: 'Reply to Bo', actions: [{ id: 'send', label: 'Send', default: true }, { id: 'redraft', label: 'Redraft', ask: 'What should change?' }] }) });
+    await call('PUT', cardPath('hermes:mail:reply-2'), { auth: hermes, body: card('hermes:mail:reply-2', { title: 'Reply to the doctor', sensitivity: 'private', actions: [{ id: 'send', label: 'Send', default: true }, { id: 'redraft', label: 'Redraft', ask: 'What should change about the appointment?' }] }) });
+    const client = await mcpClient((await tokens()).tokens.access_token);
+    const got = parse(await client.callTool({ name: 'get_card', arguments: { id: 'hermes:mail:reply-1' } }));
+    expect(got.card.actions).toEqual([{ id: 'send', label: 'Send', default: true }, { id: 'redraft', label: 'Redraft', ask: 'What should change?' }]);
+    const hidden = parse(await client.callTool({ name: 'get_card', arguments: { id: 'hermes:mail:reply-2' } }));
+    expect(JSON.stringify(hidden)).not.toContain('appointment');
+    expect(parse(await client.callTool({ name: 'decide', arguments: { id: 'hermes:mail:reply-1', decision: 'redraft', comment: 'Shorter, and say Thursday.' } }))).toMatchObject({ decision: 'redraft', comment: 'Shorter, and say Thursday.' });
+  });
 });
 
 describe('scoped tokens are confined to the tools', () => {

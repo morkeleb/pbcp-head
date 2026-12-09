@@ -27,7 +27,7 @@ import { dueDay } from '../../../lib/brief/tasks';
 import { addDays, instant, localDate } from '../../../lib/time';
 import { api, cardHref, OfflineError, useOnline } from '../client';
 import {
-  announce, CardLabels, decidedLine, NOT_SENT, PendingLine, OFFLINE_QUEUED, OFFLINE_REASON_SHORT, options, OutboxNotice, Rendered, sendCommand, sourceLink, splitBody, useCanAct, useDecide, useDeferred, useLocale, useSwipe,
+  announce, AskPanel, CardLabels, decidedLine, NOT_SENT, PendingLine, OFFLINE_QUEUED, OFFLINE_REASON_SHORT, options, OutboxNotice, Rendered, sendCommand, sourceLink, splitBody, useCanAct, useDecide, useDeferred, useLocale, useSwipe,
   type MeCard,
 } from '../components';
 import { CardMeta, clock, wants } from './card-parts';
@@ -84,16 +84,23 @@ export function TaskRow({ card, timezone, today, onChange, overdue = false, focu
   const done = isDone(card);
   const [opened, setOpened] = useState(expanded);
   const [comment, setComment] = useState('');
+  // A listed action that asks (RFC 0.9 §4.4 `ask`, §4.5): picked, its question is open; its answer goes as the comment.
+  const [asking, setAsking] = useState<string | null>(null);
+  const [answer, setAnswer] = useState('');
   const [snoozeError, setSnoozeError] = useState<string | null>(null);
   const { list } = options(card);
   const { decide: post, error, notice } = useDecide(card, onChange);
-  const decide = (decision: string) => post({ decision, ...(comment.trim() ? { comment: comment.trim() } : {}) });
+  // `note` given (an action that asks): that is the comment, or none; otherwise the comment from the disclosure, if any.
+  const decide = (decision: string, note?: string) => {
+    const said = (note ?? comment).trim();
+    return post({ decision, ...(said ? { comment: said } : {}) });
+  };
   // Every decision (a tap, a swipe, a key) waits out the undo window first, nothing sent meanwhile; one waiting still
   // happens if the row leaves the screen (another day, a card opened). A `confirm` task asks for the passkey when the
   // window closes (useDecide), never for a decision the person might still take back.
   const deferred = useDeferred({ commitOnUnmount: true });
-  const choose = (choice: string, decision: string) => {
-    if (open && canAct && !deferred.pending) deferred.schedule(`${choice}: ${card.title}`, () => void decide(decision), choice);
+  const choose = (choice: string, decision: string, note?: string) => {
+    if (open && canAct && !deferred.pending) deferred.schedule(`${choice}: ${card.title}`, () => void decide(decision, note), choice);
   };
   const later = (decision: 'done' | 'dismissed') => choose(decision === 'done' ? 'Done' : 'Dismiss', decision);
   const swipe = useSwipe((direction) => !expanded && later(direction === 'right' ? 'done' : 'dismissed'));
@@ -185,17 +192,28 @@ export function TaskRow({ card, timezone, today, onChange, overdue = false, focu
   // §4.5: Done the one primary control; the listed actions beside it, outlined, in the card's order; Dismiss secondary.
   // Chosen and waiting out the undo: said in the row, distinct from what a recorded decision says (§4.5).
   const waiting = open && deferred.waiting?.choice ? deferred.waiting.choice : null;
+  const askedOption = asking ? list.find((x) => x.id === asking) : undefined;
+  const asked = askedOption?.ask ? (askedOption as typeof askedOption & { ask: string }) : null;
   const controls = open && !waiting && (
     <div className="mt-3 space-y-2">
-      <div className="decide-row flex flex-wrap items-center gap-2">
+      {asked && (
+        // Its question and a focused field, before anything is recorded (§4.5); the window starts when one of its sends is pressed.
+        <AskPanel
+          option={asked} id={`ask-${card.id}`} value={answer} onChange={setAnswer} disabled={busy} primary={false}
+          onSend={() => choose(asked.label, asked.id, answer)}
+          onSendBare={() => choose(asked.label, asked.id, '')}
+          onBack={() => setAsking(null)}
+        />
+      )}
+      <div className={cn('decide-row flex flex-wrap items-center gap-2', asked && 'hidden')}>
         <Button size="sm" disabled={busy} onClick={() => later('done')} data-action="done" data-primary>Done</Button>
         {list.map((o) => (
-          <Button key={o.id} size="sm" variant="outline" disabled={busy} onClick={() => choose(o.label, o.id)} data-action={o.id}>{o.label}</Button>
+          <Button key={o.id} size="sm" variant="outline" disabled={busy} onClick={() => (o.ask ? setAsking(o.id) : choose(o.label, o.id))} data-action={o.id}>{o.label}</Button>
         ))}
         <Button size="sm" variant="ghost" className="text-muted-foreground" disabled={busy} onClick={() => later('dismissed')} data-action="dismissed">Dismiss</Button>
       </div>
       {confirm && <ConfirmNote />}
-      <Collapsible className="comment">
+      <Collapsible className={cn('comment', asked && 'hidden')}>
         <CollapsibleTrigger className="group flex items-center gap-1 text-lead text-muted-foreground">
           Add a comment <ChevronDown className="size-3 transition-transform group-data-[state=open]:rotate-180" />
         </CollapsibleTrigger>

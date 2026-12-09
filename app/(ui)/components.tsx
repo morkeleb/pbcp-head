@@ -9,6 +9,7 @@ import type { MeCard } from './local/model.generated';
 import { apply as applyCommand, type OutboxRow } from './local/store';
 import { api, OfflineError, useOnline, when } from './client';
 import { cn } from '@/lib/utils';
+import { Button } from '@/components/ui/button';
 
 // --- types: the /api/me card shape ----------------------------------------------------
 
@@ -599,6 +600,8 @@ export interface Option {
   label: string;
   isDefault: boolean;
   hasBody: boolean;
+  /** RFC 0.9 §4.4 `ask`: the producer's question, put to the person when they pick the option; the answer is the comment. */
+  ask?: string;
 }
 
 export function options(card: MeCard): { list: Option[]; edit: boolean; byDefault: Option | null } {
@@ -606,12 +609,43 @@ export function options(card: MeCard): { list: Option[]; edit: boolean; byDefaul
   const actions = card.actions ?? (card.kind === 'task' ? [] : ['approve', 'reject']);
   const list = actions
     .filter((a) => (typeof a === 'string' ? a : a.id) !== 'edit')
-    .map((a) => (typeof a === 'string' ? { id: a, label: a, isDefault: false, hasBody: false } : { id: a.id, label: a.label ?? a.id, isDefault: a.default === true, hasBody: !!a.body }));
+    .map((a) => (typeof a === 'string' ? { id: a, label: a, isDefault: false, hasBody: false } : { id: a.id, label: a.label ?? a.id, isDefault: a.default === true, hasBody: !!a.body, ...(a.ask ? { ask: a.ask } : {}) }));
   const edit = actions.some((a) => (typeof a === 'string' ? a : a.id) === 'edit');
   // §4.4, §4.5: the default is the option marked `default: true`, and only that one; a string entry cannot be marked, so
   // the plain `[approve, reject]` has none. Without one there is no bare approve and no option is drawn above the others.
   const byDefault = list.find((o) => o.isDefault) ?? null;
   return { list, edit, byDefault };
+}
+
+/**
+ * An option that asks (RFC 0.9 §4.5 "An option that asks"): its question and a focused text field, in front of the person
+ * before anything is recorded and not behind the comment disclosure. "<label>" sends the text as the comment; "<label>
+ * without a note" sends none, since the comment stays optional (§4.5: a head MUST NOT require it); Back returns to the
+ * options. Either send then waits out the undo window like any decision.
+ */
+export function AskPanel({ option, id, value, onChange, onSend, onSendBare, onBack, disabled, primary }: {
+  option: Option & { ask: string };
+  id: string;
+  value: string;
+  onChange: (v: string) => void;
+  onSend: () => void;
+  onSendBare: () => void;
+  onBack: () => void;
+  disabled: boolean;
+  primary: boolean;
+}) {
+  return (
+    <div className="space-y-2" data-ask={option.id}>
+      <label className="block text-lead text-foreground" htmlFor={id}>{option.ask}</label>
+      <textarea id={id} rows={3} value={value} onChange={(e) => onChange(e.target.value)} autoFocus disabled={disabled}
+        className="w-full rounded-md border border-input bg-background p-2 text-body outline-none focus-visible:ring-2 focus-visible:ring-ring" />
+      <div className="flex flex-wrap items-center gap-2">
+        <Button size="sm" variant={primary ? 'default' : 'outline'} disabled={disabled || !value.trim()} onClick={onSend} data-ask-send>{option.label}</Button>
+        <Button size="sm" variant="outline" disabled={disabled} onClick={onSendBare} data-ask-bare>{option.label} without a note</Button>
+        <Button size="sm" variant="ghost" className="text-muted-foreground" onClick={onBack} data-ask-back>Back</Button>
+      </div>
+    </div>
+  );
 }
 
 /** What a recorded decision reads as: the option's label, or the protocol decision's name (§4.3). */
