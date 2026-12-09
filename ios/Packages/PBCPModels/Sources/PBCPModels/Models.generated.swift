@@ -102,14 +102,16 @@ public struct CardActionObject: Codable, Sendable, Equatable {
   public var label: String?
   public var body: String?
   public var `default`: Bool?
+  public var ask: String?
   /// Fields this model does not name, kept as they came (the protocol lets producers add their own).
   public var extra: [String: JSONValue]
 
-  public init(id: String, label: String? = nil, body: String? = nil, `default`: Bool? = nil, extra: [String: JSONValue] = [:]) {
+  public init(id: String, label: String? = nil, body: String? = nil, `default`: Bool? = nil, ask: String? = nil, extra: [String: JSONValue] = [:]) {
     self.id = id
     self.label = label
     self.body = body
     self.default = `default`
+    self.ask = ask
     self.extra = extra
   }
 
@@ -118,6 +120,7 @@ public struct CardActionObject: Codable, Sendable, Equatable {
     case label = "label"
     case body = "body"
     case `default` = "default"
+    case ask = "ask"
   }
 
   public init(from decoder: any Decoder) throws {
@@ -126,6 +129,7 @@ public struct CardActionObject: Codable, Sendable, Equatable {
     self.label = try c.decodeIfPresent(String.self, forKey: .label)
     self.body = try c.decodeIfPresent(String.self, forKey: .body)
     self.default = try c.decodeIfPresent(Bool.self, forKey: .`default`)
+    self.ask = try c.decodeIfPresent(String.self, forKey: .ask)
     extra = try decoder.extras(known: CodingKeys.allCases.map(\.rawValue))
   }
 
@@ -135,6 +139,7 @@ public struct CardActionObject: Codable, Sendable, Equatable {
     try c.encodeIfPresent(self.label, forKey: .label)
     try c.encodeIfPresent(self.body, forKey: .body)
     try c.encodeIfPresent(self.default, forKey: .`default`)
+    try c.encodeIfPresent(self.ask, forKey: .ask)
     try encoder.encodeExtras(extra)
   }
 }

@@ -2693,6 +2693,9 @@
                     },
                     "default": {
                       "type": "boolean"
+                    },
+                    "ask": {
+                      "type": "string"
                     }
                   },
                   "required": [
@@ -3408,6 +3411,9 @@
                     },
                     "default": {
                       "type": "boolean"
+                    },
+                    "ask": {
+                      "type": "string"
                     }
                   },
                   "required": [
@@ -3830,6 +3836,9 @@
                         },
                         "default": {
                           "type": "boolean"
+                        },
+                        "ask": {
+                          "type": "string"
                         }
                       },
                       "required": [
@@ -4534,6 +4543,9 @@
                           },
                           "default": {
                             "type": "boolean"
+                          },
+                          "ask": {
+                            "type": "string"
                           }
                         },
                         "required": [
@@ -5006,6 +5018,9 @@
                     },
                     "default": {
                       "type": "boolean"
+                    },
+                    "ask": {
+                      "type": "string"
                     }
                   },
                   "required": [

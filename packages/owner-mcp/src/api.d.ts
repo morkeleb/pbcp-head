@@ -707,6 +707,7 @@ export interface components {
                 label?: string;
                 body?: string;
                 default?: boolean;
+                ask?: string;
             } & {
                 [key: string]: unknown;
             }))[];
@@ -962,6 +963,7 @@ export interface components {
                 label?: string;
                 body?: string;
                 default?: boolean;
+                ask?: string;
             } & {
                 [key: string]: unknown;
             }))[];
@@ -1095,6 +1097,7 @@ export interface components {
                     label?: string;
                     body?: string;
                     default?: boolean;
+                    ask?: string;
                 } & {
                     [key: string]: unknown;
                 }))[];
@@ -1301,6 +1304,7 @@ export interface components {
                     label?: string;
                     body?: string;
                     default?: boolean;
+                    ask?: string;
                 } & {
                     [key: string]: unknown;
                 }))[];
@@ -1453,6 +1457,7 @@ export interface components {
                 label?: string;
                 body?: string;
                 default?: boolean;
+                ask?: string;
             } & {
                 [key: string]: unknown;
             }))[];
