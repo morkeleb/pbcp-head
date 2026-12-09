@@ -11,10 +11,10 @@
 //   [Default]  [Other]  [Edit…]  Dismiss          Add a comment
 //
 // Every action is a control on the row, in the card's order, with no gesture before it; the default is the one primary
-// control, and with no default none is. Options that carry a body are laid out one under another, each with its own
-// control beside its body. A tap commits at once and the controls give way to a state line ("Approved · 09:14"), with
-// the later cards that reference the card beside it (§8: "Sent: Re: invoice timing · 08:11"). A key (via `handle`)
-// waits behind a 4 s undo. A sideways swipe is not the card's: it moves the brief between days.
+// control beside its body. A tap, like a key (via `handle`), waits 4 s behind an undo before anything is sent: the
+// controls give way to the choice, "not sent yet", then to the state line once recorded ("Approved · 09:14"), with the
+// later cards that reference the card beside it (§8: "Sent: Re: invoice timing · 08:11"). A decided card is locked
+// (§6), so the window is the only undo. A sideways swipe is not the card's: it moves the brief between days.
 
 import { ChevronDown, EllipsisVertical } from 'lucide-react';
 import Link from 'next/link';
@@ -27,7 +27,7 @@ import {
 import { cn } from '@/lib/utils';
 import { api, cardHref, OfflineError, useOnline } from '../client';
 import {
-  announce, decidedLine, useLocale, NOT_SENT, OFFLINE_QUEUED, OFFLINE_REASON_SHORT, options, OutboxNotice, Rendered, sendCommand, splitBody, useCanAct, useDecide, useDeferred,
+  announce, decidedLine, useLocale, NOT_SENT, PendingLine, OFFLINE_QUEUED, OFFLINE_REASON_SHORT, options, OutboxNotice, Rendered, sendCommand, splitBody, useCanAct, useDecide, useDeferred,
   type MeCard,
 } from '../components';
 import { CardMeta, clock, Thumbnail, wants } from './card-parts';
@@ -89,8 +89,13 @@ export function DecisionCard({ card, timezone, onChange, focused, handle, showTi
   const { decide: post, error, notice } = useDecide(card, onChange);
   const decide = (decision: string, extra: { edited_proposal?: string } = {}) =>
     post({ decision, ...extra, ...(comment.trim() ? { comment: comment.trim() } : {}) });
-  // A dismiss waiting out its undo window still happens if the card leaves the screen (another day, a card opened).
+  // Every decision waits out the undo window first, nothing sent meanwhile; one waiting still happens if the card leaves
+  // the screen (another day, a card opened). A `confirm` card asks for the passkey when the window closes (useDecide),
+  // never for a decision the person might still take back.
   const deferred = useDeferred({ commitOnUnmount: true });
+  const choose = (choice: string, decision: string, extra: { edited_proposal?: string } = {}) => {
+    if (open && canAct) deferred.schedule(`${choice}: ${card.title}`, () => void decide(decision, extra), choice);
+  };
 
   // The proposal and the rest, from the body the head rendered (the lead is the head's: rendered_lead).
   const [parts, setParts] = useState<{ proposal: string; rest: string } | null>(null);
@@ -110,7 +115,7 @@ export function DecisionCard({ card, timezone, onChange, focused, handle, showTi
   };
   useImperativeHandle(handle, () => ({
     dismiss: () => {
-      if (open && canAct && !deferred.pending) deferred.schedule(`Dismiss: ${card.title}`, () => void decide('dismissed'));
+      if (!deferred.pending) choose('Dismiss', 'dismissed');
     },
     expand: () => expandMore(!more),
   }));
@@ -171,7 +176,7 @@ export function DecisionCard({ card, timezone, onChange, focused, handle, showTi
   );
 
   const control = (o: (typeof list)[number]) => (
-    <Button key={o.id} size="sm" variant={o === byDefault ? 'default' : 'outline'} disabled={!canAct} onClick={() => void decide(o.id)} data-action={o.id} {...(o === byDefault ? { 'data-primary': '' } : {})}>
+    <Button key={o.id} size="sm" variant={o === byDefault ? 'default' : 'outline'} disabled={!canAct} onClick={() => choose(o.label, o.id)} data-action={o.id} {...(o === byDefault ? { 'data-primary': '' } : {})}>
       {o.label}
     </Button>
   );
@@ -199,7 +204,9 @@ export function DecisionCard({ card, timezone, onChange, focused, handle, showTi
       )}
     </p>
   );
-  const controls = open && (
+  // Chosen and waiting out the undo: said on the card, distinct from the state line of a recorded decision (§4.5).
+  const waiting = open && deferred.waiting?.choice && <PendingLine className="mt-3" choice={deferred.waiting.choice} />;
+  const controls = open && !deferred.waiting && (
     <div className="mt-3 space-y-2">
       {withBodies && !editing && (
         // Options that carry a body: one under another, each its own control beside what it costs (§4.4, §4.5).
@@ -223,14 +230,14 @@ export function DecisionCard({ card, timezone, onChange, focused, handle, showTi
       <div className="decide-row flex flex-wrap items-center gap-2">
         {editing ? (
           <>
-            <Button size="sm" disabled={!canAct || !edited.trim()} onClick={() => void decide('edited', { edited_proposal: edited.trim() })}>Send edit</Button>
+            <Button size="sm" disabled={!canAct || !edited.trim()} onClick={() => choose('Edit', 'edited', { edited_proposal: edited.trim() })}>Send edit</Button>
             <Button size="sm" variant="outline" onClick={() => setEditing(false)}>Back</Button>
           </>
         ) : (
           <>
             {!withBodies && list.map(control)}
             {edit && <Button size="sm" variant="outline" disabled={!canAct} onClick={() => setEditing(true)} data-action="edit">Edit…</Button>}
-            <Button size="sm" variant="ghost" className="text-muted-foreground" disabled={!canAct} onClick={() => void decide('dismissed')} data-action="dismissed">Dismiss</Button>
+            <Button size="sm" variant="ghost" className="text-muted-foreground" disabled={!canAct} onClick={() => choose('Dismiss', 'dismissed')} data-action="dismissed">Dismiss</Button>
           </>
         )}
       </div>
@@ -292,6 +299,7 @@ export function DecisionCard({ card, timezone, onChange, focused, handle, showTi
       {!(told && card.replaced_by) && replaced}
       {told}
       <OutboxNotice card={card} onChange={onChange} />
+      {waiting}
       {controls}
       {deferred.toast}
     </article>

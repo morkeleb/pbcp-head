@@ -49,7 +49,8 @@ The human API's contract is `packages/api-types/openapi.json`, generated from `l
 **The web app is installable.** "Add to Home Screen" in iOS Safari, or Install in Chrome, gives a standalone app that opens on `/brief`.
 - **Cached reads.** A service worker (`lib/pwa/service-worker.ts`) keeps the app shell, plus the brief, the card pages and their data. With no network the brief opens from that copy, marked "as of" the time it was fetched; online, the copy is shown first and replaced as soon as the network answers.
 - **Diagrams and images** are cached by their URL.
-- **Writes need a connection.** Deciding, acknowledging, snoozing and giving orders are never saved to send later: offline, those controls are disabled and say why. A decision whose undo window closes after the connection dropped is dropped too.
+- **Decisions wait 4 s, undoable.** A tap on a decision control, a swipe or the `d` key waits behind an Undo toast before anything is sent; a decided card is locked (RFC §6), so that window is the only undo.
+- **Offline, with a store on the device,** deciding, acknowledging and snoozing are kept and sent when the network returns (docs/local-first.md). Without one (a private window), those controls are disabled offline and say why, and a decision whose undo window closes after the connection dropped is dropped. Giving an order needs the network.
 - **No push yet.**
 
 Card bodies are rendered once, on receipt, on the server (§3.1): markdown with raw HTML stripped, `mermaid` fences drawn to SVG with the mermaid CLI in headless Chromium with no network (by the draw route, its own function on Vercel), cached by `sha256(fence)`.

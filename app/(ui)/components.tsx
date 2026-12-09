@@ -439,42 +439,56 @@ export function splitBody(html: string, leadFromBody: boolean): BodyParts {
 
 
 
-// --- swipes: deferred, with undo (docs/mobile-prd.md gesture table) --------------------------
-
-/** How long a swiped decision or acknowledgement waits, undoable, before it is sent. A tap does not wait. */
-export const SWIPE_UNDO_MS = 4000;
+// --- decisions: deferred, with undo (docs/mobile-prd.md gesture table) ------------------------
 
 /**
- * A swipe commits after SWIPE_UNDO_MS behind an undo toast; Undo cancels it before anything is sent. Only one
- * swipe waits at a time; a second commits the first at once.
+ * How long a decision waits, undoable, before it is sent: a tap on a control, a swipe or a key alike. A decided card is
+ * locked (RFC 0.9 §6), so the only undo there can be is before anything reaches the head.
+ */
+export const SWIPE_UNDO_MS = 4000;
+
+/** What waits on this page, from any card: one at a time, so a new one sends it at once. */
+let waiting: { go: () => void } | null = null;
+
+/**
+ * A decision (or another write the person might take back) waits SWIPE_UNDO_MS behind an undo toast; Undo cancels it
+ * before anything is sent. Only one waits on the page at a time: scheduling another sends the first at once, from this
+ * card or another. `choice` is the short name of what waits ("Archive"), for the card to show it as not yet recorded.
  */
 export function useDeferred({ commitOnUnmount = false }: { commitOnUnmount?: boolean } = {}) {
-  const [pending, setPending] = useState<{ label: string; run: () => void } | null>(null);
+  const [pending, setPending] = useState<{ label: string; choice: string | null } | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const flush = useRef<(() => void) | null>(null);
+  const mine = useRef<{ go: () => void } | null>(null);
+  const clear = () => {
+    if (timer.current) clearTimeout(timer.current);
+    timer.current = null;
+    if (waiting === mine.current) waiting = null;
+    mine.current = null;
+  };
   // Unmounted while one waits: sent at once with `commitOnUnmount` (nothing undid it), otherwise dropped.
   useEffect(() => () => {
-    if (commitOnUnmount && flush.current) flush.current();
-    else if (timer.current) clearTimeout(timer.current);
+    if (!mine.current) return;
+    if (commitOnUnmount) mine.current.go();
+    else clear();
   }, []); // eslint-disable-line react-hooks/exhaustive-deps -- fixed for the component's life
-  const schedule = (label: string, run: () => void) => {
-    flush.current?.();
-    const go = () => {
-      if (timer.current) clearTimeout(timer.current);
-      timer.current = null;
-      flush.current = null;
-      setPending(null);
-      run();
+  const schedule = (label: string, run: () => void, choice: string | null = null) => {
+    waiting?.go();
+    const entry = {
+      go: () => {
+        if (mine.current !== entry) return;
+        clear();
+        setPending(null);
+        run();
+      },
     };
-    flush.current = go;
-    setPending({ label, run });
-    timer.current = setTimeout(go, SWIPE_UNDO_MS);
+    mine.current = entry;
+    waiting = entry;
+    setPending({ label, choice });
+    timer.current = setTimeout(entry.go, SWIPE_UNDO_MS);
     announce(`${label}. Undo within four seconds.`);
   };
   const undo = () => {
-    if (timer.current) clearTimeout(timer.current);
-    timer.current = null;
-    flush.current = null;
+    clear();
     setPending(null);
     announce('Undone');
   };
@@ -484,7 +498,16 @@ export function useDeferred({ commitOnUnmount = false }: { commitOnUnmount?: boo
       <button className="rounded-md border border-current px-2.5 py-1 text-control" onClick={undo}>Undo</button>
     </div>
   );
-  return { schedule, toast, pending: !!pending };
+  return { schedule, undo, toast, pending: !!pending, waiting: pending };
+}
+
+/** A decision waiting out its undo window, shown on its card in place of the controls: chosen, not yet recorded (§4.5). */
+export function PendingLine({ choice, className }: { choice: string; className?: string }) {
+  return (
+    <p className={cn('pending-line text-lead text-muted-foreground', className)} data-pending>
+      <span className="font-medium text-foreground">{choice}</span> · not sent yet
+    </p>
+  );
 }
 
 /**
