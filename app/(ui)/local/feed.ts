@@ -17,6 +17,7 @@ import { effectiveSensitivity, type Sensitivity } from '@pbcp/core';
 import { api } from '../client';
 import type { MeCard } from '../components';
 import { addDays } from '../brief/days';
+import { keepMedia } from './media';
 import { drain } from './outbox';
 import type { Brief, Floors } from './model.generated';
 import { allCards, evictBefore, getMeta, notify, putCards, setMeta } from './store';
@@ -85,8 +86,11 @@ export function sync(): Promise<boolean> {
   running ??= (async () => {
     try {
       const ok = await withLock(syncOnce);
-      // The head answered: send what waits too (it joins a drain already running).
-      if (ok) void drain();
+      // The head answered: send what waits too (it joins a drain already running), and keep what the cards show.
+      if (ok) {
+        void drain();
+        void keepMedia();
+      }
       return ok;
     } finally {
       running = null;
@@ -225,6 +229,7 @@ export async function downloadArchive(onProgress?: (days: number, of: number) =>
   }
   await setMeta('oldest_day', first);
   await setMeta('archive', true);
+  void keepMedia();
   return true;
 }
 

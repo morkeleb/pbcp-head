@@ -39,6 +39,14 @@ A sender drains the rows in order whenever the device is online, under a web loc
 
 A row is never reordered: the person decided them in that order. The outbox is the device's and is never synced: a decision made offline on the phone is the phone's to send; the laptop learns of it through the head. The masthead says "N changes waiting to send" while the outbox holds any. A `confirm` card is never decided by the device alone: online the passkey is asked first; offline the row waits and the head asks at replay. Giving an order needs the network.
 
+## Offline
+
+Every card in the store opens offline, with its diagrams and images, whether or not it was opened on this device before.
+
+- **The pages.** The service worker (`lib/pwa/service-worker.ts`) keeps the app shell and two pages when it installs: `/brief` and `/card/_`. Every card page is the same client page, which reads the card from the store, so offline a card with no cached page of its own is answered with `/card/_`; the page takes the id from the address. Next.js's data request for such a page fails as a network error, and Next.js then loads the document, which that answers. A card the store does not hold says "You're offline, and this device has no copy of this card yet."
+- **Diagrams and images.** The head draws each `mermaid` fence to SVG on receipt (RFC 0.9 §3.1 allows a head to pre-render; producer markdown is never executed on the device), and the card's HTML points at `/api/me/svg/<hash>`; remote images go through `/api/me/img`. After each sync, and after "Download the archive", the page (`local/media.ts`) fetches every such address the stored cards show into the worker's media cache, each diagram in both themes, four at a time, and drops what no stored card shows any longer (`lib/pwa/media.ts` reads the addresses). The worker answers them cache-first.
+- **Drawing on the device instead** is possible later without new data: the fence's source is in the card's HTML (`.diagram-source`). It would move producer content into the page's execution, which CLAUDE.md rules out today, and the native app would need a web view to draw.
+
 ## Platform limits
 
 - **Safari evicts.** Storage can be cleared after seven days without use, and a private window has none. Every IndexedDB access is wrapped (`db.ts withStore`): an empty, throwing or evicted store degrades to the network, as the app was before, and the first sync runs again. The installed app keeps its storage.

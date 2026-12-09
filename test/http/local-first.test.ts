@@ -119,6 +119,42 @@ async function passkeyOnDevice() {
 }
 
 describe('local first', () => {
+
+  it('opens offline a card never opened on this device, with its diagram in either theme', async () => {
+    const id = 'goalpath:item:2:plan';
+    await call('PUT', cardPath(id), { auth: goalpath, body: card(id, { title: 'The release plan', body: 'Where it stands.\n\n```mermaid\npie title Work left\n  "Done" : 3\n  "Left" : 1\n```\n\n## Proposal\n\nShip it.' }) });
+    await synced();
+    // The page keeps what the stored cards show: the diagram in both themes, once the head has drawn it.
+    await until(async () => {
+      await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+      const kept = await page.evaluate(async () => (await (await caches.open('pbcp-media')).keys()).map((r) => new URL(r.url).pathname + new URL(r.url).search));
+      return kept.filter((u) => u.startsWith('/api/me/svg/')).length >= 2 && kept.some((u) => u.endsWith('theme=dark'));
+    }, 20_000);
+    const worker = await workerSession();
+    await setOffline(true, worker);
+    // A document load: the worker answers with the card page, which reads the card from the store.
+    await page.goto(`${headUrl()}/card/${encodeURIComponent(id)}`, { waitUntil: 'domcontentloaded' });
+    await shows(page, 'The release plan');
+    const drawn = () => page.waitForFunction(() => {
+      const img = document.querySelector<HTMLImageElement>('img.diagram-svg');
+      return !!img && img.complete && img.naturalWidth > 0;
+    }, { timeout: 15_000 });
+    await drawn();
+    // The phone turns dark while offline: the dark drawing is there too.
+    await page.emulateMediaFeatures([{ name: 'prefers-color-scheme', value: 'dark' }]);
+    await page.evaluate(() => document.documentElement.classList.add('dark'));
+    await page.waitForFunction(() => document.querySelector('img.diagram-svg')?.getAttribute('src')?.includes('theme=dark'), { timeout: 15_000 });
+    await drawn();
+    if (shots) await page.screenshot({ path: `${shots}/offline-card-360.png` });
+    // A link inside the app, offline: the brief, then the card by its title.
+    await page.goto(`${headUrl()}/brief`, { waitUntil: 'domcontentloaded' });
+    await shows(page, 'When should M4 ship?');
+    await (await page.waitForSelector(`a[href="/card/${encodeURIComponent(DECISION)}"]`))!.click();
+    await page.waitForFunction((p) => location.pathname === p, { timeout: 15_000 }, `/card/${encodeURIComponent(DECISION)}`);
+    await shows(page, 'Evidence from the zanzibar benchmark.');
+    await setOffline(false, worker);
+    expect(errors).toEqual([]);
+  });
   it('opens from the store with the network gone, marked "as of" until the sync returns', async () => {
     await synced();
     const worker = await workerSession();

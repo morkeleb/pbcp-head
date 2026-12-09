@@ -53,6 +53,8 @@ interface Detail {
 
 /** Progress in an order's thread is folded: the order, the latest few updates, the rest behind a disclosure (§8). */
 const SHOWN = 3;
+/** The card page's own address segment, kept by the service worker for offline (lib/pwa/service-worker.ts CARD_SHELL). */
+const SHELL_SEGMENT = '_';
 
 // What the card asks, in the person's words (RFC 0.9 §4.1a: a task is something to do).
 const KIND: Record<string, string> = { decision: 'Decision', artifact: 'Update', signal: 'Signal', task: 'To do', order: 'Order' };
@@ -73,7 +75,10 @@ export function CardView() {
   const [cachedAt, setCachedAt] = useState<string | null>(null);
   // From the route, not from location: on a navigation inside the app this renders before the address bar changes, so
   // location still names the page being left (the brief), and the card asked for was none.
-  const { id: segment } = useParams<{ id: string }>();
+  // Offline, a card first opened here is the /card/_ page the service worker keeps (lib/pwa/service-worker.ts): its route
+  // says `_`, which no card id is (§5 ids have a namespace), and the address bar names the card.
+  const { id: routed } = useParams<{ id: string }>();
+  const segment = routed === SHELL_SEGMENT && typeof location !== 'undefined' ? location.pathname.split('/')[2] || routed : routed;
   const path = segment ? `/api/me/cards/${encodeURIComponent(decodeId(segment))}` : null;
   // Another card (a link in this one's thread): start from nothing rather than show the last one under its address.
   useEffect(() => {
