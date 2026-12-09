@@ -40,8 +40,15 @@ const sensitivityOf = (c: MeCard) => {
 /** The lead, unless the card is private. */
 const leadOf = (c: MeCard) => (isPrivateCard(c) ? {} : { lead: c.lead ?? '' });
 
-/** A card's choices for the assistant: none on a `confirm` card, which only the person can decide, on their device. */
-const choicesFor = (c: MeCard, list: Array<{ id: string; label: string; default?: true }>) => (effective(c) === 'confirm' ? {} : { actions: list });
+type Choice = { id: string; label: string; default?: true; ask?: string };
+
+/**
+ * A card's choices for the assistant: none on a `confirm` card, which only the person can decide, on their device. A
+ * `private` card's choices lose their `ask`: the question is the producer's words about the card, which stay off this
+ * surface like its lead and option bodies (§4.1).
+ */
+const choicesFor = (c: MeCard, list: Choice[]) =>
+  effective(c) === 'confirm' ? {} : { actions: isPrivateCard(c) ? list.map(({ ask: _ask, ...rest }) => rest) : list };
 
 /** Text from the head's inline HTML (the daily paragraph): tags dropped, entities decoded. */
 export function plainText(html: string): string {
@@ -56,16 +63,33 @@ export function plainText(html: string): string {
     .replace(/&amp;/g, '&');
 }
 
-/** A decision's choices (RFC §4.4): its actions, or approve and reject when it names none; the default marked. `edit` is not a choice. */
-export function choices(card: Pick<MeCard, 'actions'>): Array<{ id: string; label: string; default?: true }> {
+/**
+ * A decision's choices (RFC §4.4): its actions, or approve and reject when it names none; the default marked, and an
+ * option's `ask` (RFC 0.9 §4.4) carried as its question. `edit` is not a choice.
+ */
+export function choices(card: Pick<MeCard, 'actions'>): Choice[] {
   const entries: ActionEntry[] = card.actions ?? ['approve', 'reject'];
   return entries
-    .map((a) => (typeof a === 'string' ? { id: a, label: a } : { id: a.id, label: a.label ?? a.id, ...(a.default ? { default: true as const } : {}) }))
+    .map((a): Choice => (typeof a === 'string' ? { id: a, label: a } : { id: a.id, label: a.label ?? a.id, ...(a.default ? { default: true as const } : {}), ...(a.ask ? { ask: a.ask } : {}) }))
     .filter((a) => a.id !== 'edit');
 }
 
+/** The decide tool's description: what an assistant needs to record a decision as the owner means it. */
+export const DECIDE_DESCRIPTION =
+  'Record the owner’s decision on an open decision card or task, and only once they have said what they decide. `decision` is one of the card’s action ids ' +
+  '(see brief or get_card), or `dismissed` to set it aside unanswered. A task takes `done` when the owner has done it (its default), or one of its own ' +
+  'actions such as `tomorrow`; `done` is refused on a decision card that does not offer it, and a task is never edited. To answer with different words than the proposal, pass `edited` with the owner’s ' +
+  'text (only when the card is editable). `comment` passes a note to the producer. ' +
+  'An action that carries `ask` (RFC 0.9 §4.4) means little without the owner’s words: before deciding it, put its question to the owner and pass what they ' +
+  'answer as `comment` (“What should change?” for a redraft: their answer is what the producer redrafts from). They may decline to say; then decide it without ' +
+  'a comment, and never make one up. ' +
+  'The producer acts on the decision; it cannot be changed afterwards. ' +
+  'If the card is no longer open, the head says so and what was decided. A `private` card may be decided by its id once the owner has said what they decide. ' +
+  'A `confirm` card (RFC §4.1) cannot be decided by an assistant at all: the head refuses with `reauthentication_required`; tell the owner to open it on ' +
+  'their phone or the web and confirm it there.';
+
 /** A task's choices (RFC 0.9 §4.1, §4.3): `done`, always its default, then its listed actions; `dismissed` is always open too. */
-export function taskChoices(card: Pick<MeCard, 'actions'>): Array<{ id: string; label: string; default?: true }> {
+export function taskChoices(card: Pick<MeCard, 'actions'>): Choice[] {
   return [{ id: 'done', label: 'done', default: true as const }, ...choices({ actions: card.actions ?? [] })];
 }
 
@@ -308,18 +332,11 @@ export function registerOwnerTools(server: McpServer, client: OwnerClient): void
     'decide',
     {
       title: 'Record a decision',
-      description:
-        'Record the owner’s decision on an open decision card or task, and only once they have said what they decide. `decision` is one of the card’s action ids ' +
-        '(see brief or get_card), or `dismissed` to set it aside unanswered. A task takes `done` when the owner has done it (its default), or one of its own ' +
-        'actions such as `tomorrow`; `done` is refused on a decision card that does not offer it, and a task is never edited. To answer with different words than the proposal, pass `edited` with the owner’s ' +
-        'text (only when the card is editable). `comment` passes a note to the producer. The producer acts on the decision; it cannot be changed afterwards. ' +
-        'If the card is no longer open, the head says so and what was decided. A `private` card may be decided by its id once the owner has said what they decide. ' +
-        'A `confirm` card (RFC §4.1) cannot be decided by an assistant at all: the head refuses with `reauthentication_required`; tell the owner to open it on ' +
-        'their phone or the web and confirm it there.',
+      description: DECIDE_DESCRIPTION,
       inputSchema: {
         id: z.string(),
         decision: z.string().describe('An action id from the card, `done` on a task, or `dismissed`'),
-        comment: z.string().optional(),
+        comment: z.string().optional().describe('A note to the producer; for an action with `ask`, the owner’s answer to its question'),
         edited: z.string().optional().describe('The owner’s own version of the proposal; records the decision `edited`'),
       },
       annotations: { destructiveHint: false, idempotentHint: false },

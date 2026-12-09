@@ -27,7 +27,7 @@ import {
 import { cn } from '@/lib/utils';
 import { api, cardHref, OfflineError, useOnline } from '../client';
 import {
-  announce, decidedLine, useLocale, NOT_SENT, PendingLine, OFFLINE_QUEUED, OFFLINE_REASON_SHORT, options, OutboxNotice, Rendered, sendCommand, splitBody, useCanAct, useDecide, useDeferred,
+  announce, AskPanel, decidedLine, useLocale, NOT_SENT, PendingLine, OFFLINE_QUEUED, OFFLINE_REASON_SHORT, options, OutboxNotice, Rendered, sendCommand, splitBody, useCanAct, useDecide, useDeferred,
   type MeCard,
 } from '../components';
 import { CardMeta, clock, Thumbnail, wants } from './card-parts';
@@ -84,16 +84,23 @@ export function DecisionCard({ card, timezone, onChange, focused, handle, showTi
   const [editing, setEditing] = useState(false);
   const [edited, setEdited] = useState('');
   const [comment, setComment] = useState('');
+  // An option that asks (RFC 0.9 §4.4 `ask`, §4.5): picked, its question is open, and its answer is what goes as the comment.
+  const [asking, setAsking] = useState<string | null>(null);
+  const [answer, setAnswer] = useState('');
   const [more, setMore] = useState(false);
   const [snoozeError, setSnoozeError] = useState<string | null>(null);
   const { decide: post, error, notice } = useDecide(card, onChange);
-  const decide = (decision: string, extra: { edited_proposal?: string } = {}) =>
-    post({ decision, ...extra, ...(comment.trim() ? { comment: comment.trim() } : {}) });
+  // `note` given (an option that asks): that is the comment, or none; otherwise the comment from the disclosure, if any.
+  const decide = (decision: string, extra: { edited_proposal?: string; note?: string } = {}) => {
+    const { note, ...rest } = extra;
+    const said = ('note' in extra ? (note ?? '') : comment).trim();
+    return post({ decision, ...rest, ...(said ? { comment: said } : {}) });
+  };
   // Every decision waits out the undo window first, nothing sent meanwhile; one waiting still happens if the card leaves
   // the screen (another day, a card opened). A `confirm` card asks for the passkey when the window closes (useDecide),
   // never for a decision the person might still take back.
   const deferred = useDeferred({ commitOnUnmount: true });
-  const choose = (choice: string, decision: string, extra: { edited_proposal?: string } = {}) => {
+  const choose = (choice: string, decision: string, extra: { edited_proposal?: string; note?: string } = {}) => {
     if (open && canAct) deferred.schedule(`${choice}: ${card.title}`, () => void decide(decision, extra), choice);
   };
 
@@ -176,7 +183,7 @@ export function DecisionCard({ card, timezone, onChange, focused, handle, showTi
   );
 
   const control = (o: (typeof list)[number]) => (
-    <Button key={o.id} size="sm" variant={o === byDefault ? 'default' : 'outline'} disabled={!canAct} onClick={() => choose(o.label, o.id)} data-action={o.id} {...(o === byDefault ? { 'data-primary': '' } : {})}>
+    <Button key={o.id} size="sm" variant={o === byDefault ? 'default' : 'outline'} disabled={!canAct} onClick={() => (o.ask ? setAsking(o.id) : choose(o.label, o.id))} data-action={o.id} {...(o === byDefault ? { 'data-primary': '' } : {})}>
       {o.label}
     </Button>
   );
@@ -204,11 +211,16 @@ export function DecisionCard({ card, timezone, onChange, focused, handle, showTi
       )}
     </p>
   );
+  // The option whose question is open, if it still is one of the card's (§4.4).
+  const asked = (() => {
+    const o = asking ? list.find((x) => x.id === asking) : undefined;
+    return o?.ask ? (o as typeof o & { ask: string }) : null;
+  })();
   // Chosen and waiting out the undo: said on the card, distinct from the state line of a recorded decision (§4.5).
   const waiting = open && deferred.waiting?.choice && <PendingLine className="mt-3" choice={deferred.waiting.choice} />;
   const controls = open && !deferred.waiting && (
     <div className="mt-3 space-y-2">
-      {withBodies && !editing && (
+      {withBodies && !editing && !asked && (
         // Options that carry a body: one under another, each its own control beside what it costs (§4.4, §4.5).
         <ul className="space-y-2" aria-label="Options" data-options>
           {list.map((o) => (
@@ -227,7 +239,16 @@ export function DecisionCard({ card, timezone, onChange, focused, handle, showTi
             className="w-full rounded-md border border-input bg-background p-2 text-body outline-none focus-visible:ring-2 focus-visible:ring-ring" />
         </div>
       )}
-      <div className="decide-row flex flex-wrap items-center gap-2">
+      {asked && (
+        // Its question and a focused field, before anything is recorded (§4.5); the window starts when one of its sends is pressed.
+        <AskPanel
+          option={asked} id={`ask-${card.id}`} value={answer} onChange={setAnswer} disabled={!canAct} primary={asked === byDefault}
+          onSend={() => choose(asked.label, asked.id, { note: answer })}
+          onSendBare={() => choose(asked.label, asked.id, { note: '' })}
+          onBack={() => setAsking(null)}
+        />
+      )}
+      <div className={cn('decide-row flex flex-wrap items-center gap-2', asked && 'hidden')}>
         {editing ? (
           <>
             <Button size="sm" disabled={!canAct || !edited.trim()} onClick={() => choose('Edit', 'edited', { edited_proposal: edited.trim() })}>Send edit</Button>
@@ -243,7 +264,7 @@ export function DecisionCard({ card, timezone, onChange, focused, handle, showTi
       </div>
       {/* RFC 0.9 §4.5 "Identifying again": said beside the controls of a card whose decision needs the passkey. */}
       {card.effective_sensitivity === 'confirm' && <ConfirmNote />}
-      <Collapsible className="comment">
+      <Collapsible className={cn('comment', asked && 'hidden')}>
         <CollapsibleTrigger className="group flex items-center gap-1 text-lead text-muted-foreground">
           Add a comment <ChevronDown className="size-3 transition-transform group-data-[state=open]:rotate-180" />
         </CollapsibleTrigger>
