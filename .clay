@@ -23,8 +23,8 @@
           "date": "2026-11-12T21:37:50.827Z"
         },
         "ios/Packages/PBCPModels/Sources/PBCPModels/Models.generated.swift": {
-          "md5": "4c844705cdeecceafcf10c02a8f721cc",
-          "date": "2026-11-12T22:06:14.893Z"
+          "md5": "11f331ef4d9b55ad114a9e9925b720bc",
+          "date": "2026-12-09T18:14:21.517Z"
         },
         "ios/Packages/PBCPStore/Sources/PBCPStore/Store.generated.swift": {
           "md5": "fc5c8d2a4bf10099d8168179766937f9",
@@ -39,8 +39,8 @@
           "date": "2026-11-12T22:10:56.877Z"
         }
       },
-      "input_hash": "7b6922346e85e15650edac56e1b962af",
-      "last_generated": "2026-11-12T22:10:56.877Z"
+      "input_hash": "762700f4d8ceb04859a4b649c241d725",
+      "last_generated": "2026-12-09T18:14:21.517Z"
     }
   ]
 }
