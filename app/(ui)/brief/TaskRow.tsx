@@ -5,8 +5,9 @@
 //
 //   ○  17:00  Renew the passport — Form and photo at the town hall.            errands · todoist.com ↗
 //
-// The circle is the task's primary control: a tap records `done` at once (§4.3) and the row stays, ticked and dimmed, for
-// the rest of the day. A swipe right is done, a swipe left dismisses, each behind the 4 s undo; the swipe is the row's,
+// The circle is the task's primary control: a tap marks it done behind the 4 s undo ("Done · not sent yet"), then records
+// `done` (§4.3) and the row stays, ticked and dimmed, for the rest of the day. Every control waits the same way, since a
+// decided task is locked (§6). A swipe right is done, a swipe left dismisses, each behind the same undo; the swipe is the row's,
 // not the brief's (it does not move between days). A tap on the line opens the card in place: the body, Done (the one
 // primary control), the task's listed actions beside it as outlined controls in the card's order, Dismiss, the comment
 // behind a disclosure, and the menu (snooze, open card). A task the producer closed (§4.3: superseded by its record of
@@ -26,7 +27,7 @@ import { dueDay } from '../../../lib/brief/tasks';
 import { addDays, instant, localDate } from '../../../lib/time';
 import { api, cardHref, OfflineError, useOnline } from '../client';
 import {
-  announce, CardLabels, decidedLine, NOT_SENT, OFFLINE_QUEUED, OFFLINE_REASON_SHORT, options, OutboxNotice, Rendered, sendCommand, sourceLink, splitBody, useCanAct, useDecide, useDeferred, useLocale, useSwipe,
+  announce, CardLabels, decidedLine, NOT_SENT, PendingLine, OFFLINE_QUEUED, OFFLINE_REASON_SHORT, options, OutboxNotice, Rendered, sendCommand, sourceLink, splitBody, useCanAct, useDecide, useDeferred, useLocale, useSwipe,
   type MeCard,
 } from '../components';
 import { CardMeta, clock, wants } from './card-parts';
@@ -87,11 +88,14 @@ export function TaskRow({ card, timezone, today, onChange, overdue = false, focu
   const { list } = options(card);
   const { decide: post, error, notice } = useDecide(card, onChange);
   const decide = (decision: string) => post({ decision, ...(comment.trim() ? { comment: comment.trim() } : {}) });
-  // A swipe waiting out its undo window still happens if the row leaves the screen (another day, a card opened).
+  // Every decision (a tap, a swipe, a key) waits out the undo window first, nothing sent meanwhile; one waiting still
+  // happens if the row leaves the screen (another day, a card opened). A `confirm` task asks for the passkey when the
+  // window closes (useDecide), never for a decision the person might still take back.
   const deferred = useDeferred({ commitOnUnmount: true });
-  const later = (decision: 'done' | 'dismissed') => {
-    if (open && canAct && !deferred.pending) deferred.schedule(`${decision === 'done' ? 'Done' : 'Dismiss'}: ${card.title}`, () => void decide(decision));
+  const choose = (choice: string, decision: string) => {
+    if (open && canAct && !deferred.pending) deferred.schedule(`${choice}: ${card.title}`, () => void decide(decision), choice);
   };
+  const later = (decision: 'done' | 'dismissed') => choose(decision === 'done' ? 'Done' : 'Dismiss', decision);
   const swipe = useSwipe((direction) => !expanded && later(direction === 'right' ? 'done' : 'dismissed'));
 
   // Opening the card is what presents it (§4.2 seen_at).
@@ -140,7 +144,7 @@ export function TaskRow({ card, timezone, today, onChange, overdue = false, focu
       aria-label={done ? `Done: ${card.title}` : `Mark done: ${card.title}${confirm ? ' (asks for your passkey)' : ''}`}
       {...(confirm && open ? { title: 'Confirming asks for your passkey', 'data-confirm': '' } : {})}
       disabled={!open || !canAct || !!deferred.pending}
-      onClick={() => void decide('done')}
+      onClick={() => later('done')}
       data-done-control
       data-primary
       className={cn(
@@ -179,14 +183,16 @@ export function TaskRow({ card, timezone, today, onChange, overdue = false, focu
   // Offline, or a swipe's decision still waiting out its undo: nothing else is sent meanwhile.
   const busy = !canAct || !!deferred.pending;
   // §4.5: Done the one primary control; the listed actions beside it, outlined, in the card's order; Dismiss secondary.
-  const controls = open && (
+  // Chosen and waiting out the undo: said in the row, distinct from what a recorded decision says (§4.5).
+  const waiting = open && deferred.waiting?.choice ? deferred.waiting.choice : null;
+  const controls = open && !waiting && (
     <div className="mt-3 space-y-2">
       <div className="decide-row flex flex-wrap items-center gap-2">
-        <Button size="sm" disabled={busy} onClick={() => void decide('done')} data-action="done" data-primary>Done</Button>
+        <Button size="sm" disabled={busy} onClick={() => later('done')} data-action="done" data-primary>Done</Button>
         {list.map((o) => (
-          <Button key={o.id} size="sm" variant="outline" disabled={busy} onClick={() => void decide(o.id)} data-action={o.id}>{o.label}</Button>
+          <Button key={o.id} size="sm" variant="outline" disabled={busy} onClick={() => choose(o.label, o.id)} data-action={o.id}>{o.label}</Button>
         ))}
-        <Button size="sm" variant="ghost" className="text-muted-foreground" disabled={busy} onClick={() => void decide('dismissed')} data-action="dismissed">Dismiss</Button>
+        <Button size="sm" variant="ghost" className="text-muted-foreground" disabled={busy} onClick={() => later('dismissed')} data-action="dismissed">Dismiss</Button>
       </div>
       {confirm && <ConfirmNote />}
       <Collapsible className="comment">
@@ -229,6 +235,7 @@ export function TaskRow({ card, timezone, today, onChange, overdue = false, focu
         {body.trim() && <Rendered className="mt-3 text-body" html={body} />}
         {closed && <p className="state-line mt-3 text-lead text-muted-foreground" role="status" data-task-closed>{closed}</p>}
         {told}
+        {waiting && <PendingLine className="mt-3" choice={waiting} />}
         {controls}
         {failed}
       </article>
@@ -264,7 +271,9 @@ export function TaskRow({ card, timezone, today, onChange, overdue = false, focu
           {due && <span className={cn('flex-none text-meta tabular-nums', overdue && open ? 'text-destructive' : 'text-muted-foreground')} data-due>{due}</span>}
           <span className="min-w-0 truncate">
             <span className={cn('font-medium', done && 'line-through decoration-1')}>{card.title}</span>
-            {closed ? (
+            {waiting ? (
+              <span className="text-muted-foreground" data-pending> — <span className="font-medium text-foreground">{waiting}</span> · not sent yet</span>
+            ) : closed ? (
               <span className="text-muted-foreground" data-task-closed> — {closed}</span>
             ) : (
               card.rendered_lead && <span className="text-muted-foreground"> — <span dangerouslySetInnerHTML={{ __html: card.rendered_lead }} /></span>

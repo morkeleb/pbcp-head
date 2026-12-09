@@ -16,7 +16,7 @@ import { clock } from '../brief/DecisionCard';
 import { UpdateRow } from '../brief/UpdateRow';
 import { PageRow, useChromeCards } from '../chrome';
 import { api, cardHref, OfflineError, OFFLINE_REASON, useLiveChanges, useOnline, when } from '../client';
-import { NOT_SENT, useDeferred, useLocale, type MeCard } from '../components';
+import { NOT_SENT, PendingLine, useDeferred, useLocale, type MeCard } from '../components';
 import { requestStepUp } from '../step-up';
 import { getMeta, setMeta } from '../local/store';
 import type { OrderList } from '../local/model.generated';
@@ -275,10 +275,11 @@ export function OrderBlock({ order, timezone, onChanged }: { order: MeCard; time
         </tbody>
       </table>
       {lease && <p className="mt-2 text-lead text-muted-foreground" data-lease-line>{lease}</p>}
-      {isActive(order as Order) && (
+      {isActive(order as Order) && deferred.waiting?.choice && <PendingLine className="mt-3" choice={deferred.waiting.choice} />}
+      {isActive(order as Order) && !deferred.waiting && (
         <div className="mt-3">
           <Button size="sm" variant="outline" className="text-destructive" disabled={!online || deferred.pending}
-            onClick={() => deferred.schedule(`Cancelling: ${order.title}`, () => void cancel())}>
+            onClick={() => deferred.schedule(`Cancelling: ${order.title}`, () => void cancel(), 'Cancel order')}>
             Cancel order
           </Button>
         </div>

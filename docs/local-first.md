@@ -11,7 +11,7 @@ The protocol does not change. Nothing is queued for producers; the outbox is the
 | The event feed | `feed.ts` | The head's change counter is the log. Each change is a full card snapshot stamped with `change_seq`, read with `GET /api/me/cards?after=<cursor>` (every state: open, decided, superseded), applied latest-wins by id. Snapshots, not deltas: a device can join at any cursor, and an evicted store rebuilds from the feed. No second log on the server. |
 | The projection | `store.ts`, `db.ts` | IndexedDB, one database per owner (`pbcp-<head>`): the cards as /api/me returns them (`rendered_lead`, `rendered_html` included) with a day index; meta rows (the cursor, `settings_seq` and the floors, retention, the brief the head last composed, the orders list); the outbox. Reads lay the outbox over the head's snapshots. |
 | The index | `search.ts` | MiniSearch over title, summary, lead and the body's plain text (from `rendered_html`), built from the store when search first opens, updated card by card, pruned on eviction. Never sent anywhere. |
-| The command outbox | `outbox.ts` | Decide (done and a comment included), acknowledge, snooze, unsnooze: the card settles on the device at once, and a row is appended (card id, action, payload, the `change_seq` seen, a client id, the time). The only thing that writes to the head. |
+| The command outbox | `outbox.ts` | Decide (done and a comment included), acknowledge, snooze, unsnooze: the card settles on the device at once (a decision once its 4 s undo window has closed, docs/mobile-prd.md), and a row is appended (card id, action, payload, the `change_seq` seen, a client id, the time). The only thing that writes to the head. |
 
 ## Sync
 

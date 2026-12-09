@@ -176,7 +176,7 @@ describe('web brief', () => {
     expect(errors).toEqual([]);
   });
 
-  it('lays out options with bodies one under another, each its own control beside its body, the default the one primary; a tap records it at once', async () => {
+  it('lays out options with bodies one under another, each its own control beside its body, the default the one primary; a tap waits behind the undo, then records it', async () => {
     await page.goto(`${headUrl()}/brief`, { waitUntil: 'networkidle0' });
     const article = (await decisionCard('When should M4 ship?'))!;
     // §4.5: every option a control on the row, in order, with no gesture first; the default the only primary.
@@ -188,7 +188,9 @@ describe('web brief', () => {
     expect(await article.$('xpath/.//button[contains(., "Decide") or contains(., "Choose") or contains(., "Pick")]')).toBeNull();
     // Decided from the row, without opening the card or the rest of its body.
     await (await article.$('xpath/.//button[.="Ship next sprint"]'))!.click();
-    // In place, at once: the controls give way to a state line (not merely disabled), the card settles, the unseen dot goes; announced.
+    // In place: the controls give way to the choice, not yet sent, behind the undo; then to a state line (not merely
+    // disabled), the card settles, the unseen dot goes; announced.
+    expect(await article.$eval('[data-pending]', (e) => e.textContent)).toBe('Ship next sprint · not sent yet');
     await article.waitForSelector('.state-line');
     expect(await article.$eval('.state-line', (e) => e.textContent)).toMatch(/^Ship next sprint · \d\d:\d\d$/);
     expect(await article.$('[data-options]')).toBeNull();
@@ -331,7 +333,7 @@ describe('the brief: lead, proposal, More', () => {
     const mail = (await decisionCard('Offsite on the 14th'))!;
     await (await mail.$('xpath/.//button[.="archive"]'))!.click();
     await mail.waitForSelector('.state-line');
-    expect(await page.$('.toast')).toBeNull(); // a tap commits at once: no undo window
+    await page.waitForSelector('.toast', { hidden: true }); // the tap waited out its undo window before it was sent
     await until(async () => (await row('mail:inbox:1')).decision === 'archive');
     expect(errors).toEqual([]);
   });
@@ -656,6 +658,96 @@ describe('the brief: one day at a time', () => {
     await page.keyboard.press('ArrowRight');
     await wait(dayAt(1));
     await until(async () => (await row('goalpath:item:1:ship')).decision === 'dismissed', 2000); // well inside the window
+  });
+});
+
+describe('a tap waits behind the undo (a decided card is locked, RFC 0.9 §6)', () => {
+  const ship = 'goalpath:item:1:ship';
+  const toastUndo = async () => (await page.waitForSelector('xpath/.//div[contains(@class,"toast")]//button[.="Undo"]'))!.click();
+
+  it('sends nothing until the window closes, says what waits, then records it', async () => {
+    await page.goto(`${headUrl()}/brief`, { waitUntil: 'networkidle0' });
+    const article = (await decisionCard('When should M4 ship?'))!;
+    const posts: string[] = [];
+    page.on('request', (r) => void (r.method() === 'POST' && r.url().includes('/decision') && posts.push(r.url())));
+    const at = Date.now();
+    await (await article.$('xpath/.//button[.="Ship next sprint"]'))!.click();
+    expect(await article.$eval('[data-pending]', (e) => e.textContent)).toBe('Ship next sprint · not sent yet');
+    expect(await page.$eval('.toast', (e) => e.textContent)).toBe('Ship next sprint: When should M4 ship?Undo');
+    expect(await article.$('.state-line')).toBeNull();
+    expect(await article.$('.decide-row')).toBeNull();
+    await page.waitForFunction(() => document.querySelector('[aria-live="polite"]')?.textContent === 'Ship next sprint: When should M4 ship?. Undo within four seconds.');
+    await new Promise((r) => setTimeout(r, 2500));
+    expect(posts).toEqual([]);
+    expect((await row(ship)).state).toBe('open');
+    await article.waitForSelector('.state-line');
+    expect(Date.now() - at).toBeGreaterThanOrEqual(3900);
+    expect(await article.$('[data-pending]')).toBeNull();
+    await until(async () => (await row(ship)).decision === 'ship-next');
+    expect(posts).toHaveLength(1);
+    expect(errors).toEqual([]);
+  });
+
+  it('records nothing when Undo is pressed, and gives the controls back', async () => {
+    await page.goto(`${headUrl()}/brief`, { waitUntil: 'networkidle0' });
+    const article = (await decisionCard('When should M4 ship?'))!;
+    const posts: string[] = [];
+    page.on('request', (r) => void (r.method() === 'POST' && r.url().includes('/decision') && posts.push(r.url())));
+    await (await article.$('[data-action="dismissed"]'))!.click();
+    await toastUndo();
+    await page.waitForFunction(() => document.querySelector('[aria-live="polite"]')?.textContent === 'Undone');
+    expect(await article.$('[data-pending]')).toBeNull();
+    expect(await article.$('.decide-row')).not.toBeNull();
+    await new Promise((r) => setTimeout(r, 4500)); // past the window
+    expect(posts).toEqual([]);
+    expect(await testDb().select().from(decisionLog).where(and(eq(decisionLog.headId, OWNER), eq(decisionLog.cardId, ship)))).toEqual([]);
+    expect((await row(ship)).state).toBe('open');
+    expect(await article.$('.state-line')).toBeNull();
+  });
+
+  it('a second tap while one waits sends the first at once, and the second waits in its place', async () => {
+    const goalpath = `Bearer ${await mintProducerToken(testDb(), { headId: OWNER, root: 'goalpath' })}`;
+    await call('PUT', cardPath('goalpath:item:2:scope'), { auth: goalpath, body: card('goalpath:item:2:scope', { title: 'Cut the export feature?' }) });
+    await page.goto(`${headUrl()}/brief`, { waitUntil: 'networkidle0' });
+    await (await (await decisionCard('When should M4 ship?'))!.$('xpath/.//button[.="Ship Friday"]'))!.click();
+    await (await (await decisionCard('Cut the export feature?'))!.$('[data-action="reject"]'))!.click();
+    await until(async () => (await row(ship)).decision === 'ship-friday', 2000); // well inside the first's window
+    expect(await page.$$eval('.toast', (ts) => ts.map((t) => t.textContent))).toEqual(['reject: Cut the export feature?Undo']);
+    expect((await row('goalpath:item:2:scope')).state).toBe('open');
+    await until(async () => (await row('goalpath:item:2:scope')).decision === 'reject', 8000);
+  });
+
+  it('sends a tap still in its window when the card leaves the screen: nothing undid it', async () => {
+    await page.goto(`${headUrl()}/brief`, { waitUntil: 'networkidle0' });
+    const article = (await decisionCard('When should M4 ship?'))!;
+    await (await article.$('xpath/.//button[.="Ship Friday"]'))!.click();
+    await page.waitForSelector('.toast');
+    await (await article.$('h3 a'))!.click(); // the card page: the brief's card leaves the screen
+    await page.waitForFunction(() => location.pathname.startsWith('/card/'));
+    await until(async () => (await row(ship)).decision === 'ship-friday', 2000);
+  });
+
+  it('drops a tap whose window closes after the connection dropped, on a device with no store to keep it', async () => {
+    const other = await page.browserContext().newPage();
+    await other.emulateTimezone('UTC');
+    await other.evaluateOnNewDocument(() => {
+      Object.defineProperty(window, 'indexedDB', { get() { throw new Error('no storage'); } });
+    });
+    await other.goto(`${headUrl()}/brief`, { waitUntil: 'networkidle0' });
+    const article = (await other.$('xpath/.//article[@data-kind="decision"][contains(., "When should M4 ship?")]'))!;
+    await (await article.$('xpath/.//button[.="Ship Friday"]'))!.click();
+    await other.waitForSelector('.toast');
+    await other.setOfflineMode(true);
+    const worker = await other.browserContext().targets().find((t) => t.type() === 'service_worker')?.createCDPSession();
+    await worker?.send('Network.enable');
+    await worker?.send('Network.emulateNetworkConditions', { offline: true, latency: 0, downloadThroughput: -1, uploadThroughput: -1 });
+    await other.waitForFunction(() => /Not sent: you’re offline/.test(document.body.innerText), { timeout: 10_000 });
+    expect((await row(ship)).state).toBe('open');
+    await other.setOfflineMode(false);
+    await worker?.send('Network.emulateNetworkConditions', { offline: false, latency: 0, downloadThroughput: -1, uploadThroughput: -1 });
+    await new Promise((r) => setTimeout(r, 1500));
+    expect((await row(ship)).state).toBe('open'); // dropped, not kept for later
+    await other.close();
   });
 });
 
@@ -2001,6 +2093,31 @@ describe('sensitivity (RFC 0.9 §4.1, §4.5 "Identifying again", §9)', () => {
     await until(async () => (await row('bank:wire:1')).state === 'decided');
     const [logged] = await testDb().select().from(decisionLog).where(and(eq(decisionLog.headId, OWNER), eq(decisionLog.cardId, 'bank:wire:1')));
     expect(logged).toMatchObject({ decision: 'send' });
+    expect(errors).toEqual([]);
+  });
+
+  it('runs the undo window before the passkey: nothing is asked for a decision that might still be undone', async () => {
+    const bank = `Bearer ${await mintProducerToken(testDb(), { headId: OWNER, root: 'bank' })}`;
+    await call('PUT', cardPath('bank:wire:3'), { auth: bank, body: card('bank:wire:3', { title: 'Wire DKK 1,200', sensitivity: 'confirm', actions: [{ id: 'send', label: 'Send it', default: true }, 'reject'] }) });
+    await until(async () => (await row('bank:wire:3')).renderedHtml !== null);
+    await browserPasskey();
+    await page.goto(`${headUrl()}/brief`, { waitUntil: 'networkidle0' });
+    // Undone inside the window: no prompt at all, nothing recorded.
+    await press(await (await decisionCard('Wire DKK 1,200'))!.$('[data-action="send"]'));
+    await (await page.waitForSelector('xpath/.//div[contains(@class,"toast")]//button[.="Undo"]'))!.click();
+    await new Promise((r) => setTimeout(r, 4500));
+    expect(await page.$('[data-step-up]')).toBeNull();
+    expect((await row('bank:wire:3')).state).toBe('open');
+    // Let the window close: then, and only then, the passkey.
+    const at = Date.now();
+    await press(await (await decisionCard('Wire DKK 1,200'))!.$('[data-action="send"]'));
+    await new Promise((r) => setTimeout(r, 2500));
+    expect(await page.$('[data-step-up]')).toBeNull();
+    await page.waitForSelector('[data-step-up]');
+    expect(Date.now() - at).toBeGreaterThanOrEqual(3900);
+    expect((await row('bank:wire:3')).state).toBe('open');
+    await (await page.$('[data-step-up-confirm]'))!.click();
+    await until(async () => (await row('bank:wire:3')).decision === 'send');
     expect(errors).toEqual([]);
   });
 
